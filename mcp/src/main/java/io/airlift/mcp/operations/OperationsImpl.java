@@ -220,9 +220,7 @@ public class OperationsImpl
     private Meta<?> subscriptionsList(RequestContextImpl requestContext, Object requestId, SubscriptionNotifications subscriptionNotifications)
     {
         SubscriptionLoop subscriptionLoop = new SubscriptionLoop(jsonMapper, requestId, entities, requestContext, subscriptionNotifications.notifications(), streamingTimeout, resourceSubscriptionCachePeriod);
-        subscriptionLoop.run();
-
-        return new MetaOnly(Optional.empty());
+        return subscriptionLoop.run();
     }
 
     public static ReadResourceResult readResources(McpEntities entities, McpRequestContext requestContext, ReadResourceRequest readResourceRequest)

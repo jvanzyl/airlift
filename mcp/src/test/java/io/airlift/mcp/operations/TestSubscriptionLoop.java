@@ -8,16 +8,23 @@ import io.airlift.mcp.model.ReadResourceResult;
 import io.airlift.mcp.model.ResourceContents;
 import io.airlift.mcp.model.SubscriptionFilter;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
+import static io.airlift.mcp.model.Constants.METADATA_SUBSCRIPTION_ID;
+import static io.airlift.mcp.model.Constants.NOTIFICATION_CANCELLED;
 import static io.airlift.mcp.model.Constants.NOTIFICATION_PROMPTS_LIST_CHANGED;
 import static io.airlift.mcp.model.Constants.NOTIFICATION_RESOURCES_UPDATED;
+import static io.airlift.mcp.model.Constants.NOTIFICATION_SUBSCRIPTIONS_ACKNOWLEDGED;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -77,6 +84,32 @@ public class TestSubscriptionLoop
         verify(context, times(4)).sendMessage(eq(NOTIFICATION_RESOURCES_UPDATED), any());
         verifyNoMoreInteractions(context);
         verify(entities, times(7)).readResourceContents(context, request);
+    }
+
+    @Test
+    public void testSubscriptionIdIsTheListenRequestId()
+    {
+        for (Object requestId : List.of("listen-1", 7L)) {
+            McpEntities entities = mock(McpEntities.class);
+            RequestContextImpl context = mock(RequestContextImpl.class);
+            Prompt prompt = new Prompt("prompt", Optional.empty(), Optional.empty(), List.of(), Optional.empty(), Optional.empty());
+            when(entities.prompts(context)).thenReturn(List.of(), List.of(prompt));
+            SubscriptionFilter filter = new SubscriptionFilter(Optional.empty(), Optional.of(true), Optional.empty(), Optional.empty());
+
+            SubscriptionLoop.Completion completion = new SubscriptionLoop(new JsonMapperProvider().get(), requestId, entities, context, filter, Duration.ofMillis(50), Duration.ofMillis(1)).run();
+
+            ArgumentCaptor<String> methods = ArgumentCaptor.forClass(String.class);
+            @SuppressWarnings("unchecked")
+            ArgumentCaptor<Optional<Object>> params = ArgumentCaptor.forClass(Optional.class);
+            verify(context, times(2)).sendMessage(methods.capture(), params.capture());
+            assertThat(methods.getAllValues()).containsExactly(NOTIFICATION_SUBSCRIPTIONS_ACKNOWLEDGED, NOTIFICATION_PROMPTS_LIST_CHANGED);
+            assertThat(((SubscriptionLoop.Acknowledgment) params.getAllValues().get(0).orElseThrow()).meta())
+                    .contains(Map.of(METADATA_SUBSCRIPTION_ID, requestId));
+            assertThat(((SubscriptionLoop.Notification) params.getAllValues().get(1).orElseThrow()).meta())
+                    .contains(Map.of(METADATA_SUBSCRIPTION_ID, requestId));
+            assertThat(completion.meta()).contains(Map.of(METADATA_SUBSCRIPTION_ID, requestId));
+            verify(context, never()).sendMessage(eq(NOTIFICATION_CANCELLED), any());
+        }
     }
 
     private static SubscriptionLoop loop(McpEntities entities, RequestContextImpl context, SubscriptionFilter filter)

@@ -5,7 +5,6 @@ import com.google.common.base.Stopwatch;
 import com.google.common.collect.ImmutableMap;
 import io.airlift.log.Logger;
 import io.airlift.mcp.McpEntities;
-import io.airlift.mcp.model.CancelledNotification;
 import io.airlift.mcp.model.Constants;
 import io.airlift.mcp.model.Meta;
 import io.airlift.mcp.model.ReadResourceRequest;
@@ -18,9 +17,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
 
-import static io.airlift.mcp.model.Constants.NOTIFICATION_CANCELLED;
 import static io.airlift.mcp.model.Constants.NOTIFICATION_PROMPTS_LIST_CHANGED;
 import static io.airlift.mcp.model.Constants.NOTIFICATION_RESOURCES_LIST_CHANGED;
 import static io.airlift.mcp.model.Constants.NOTIFICATION_RESOURCES_UPDATED;
@@ -45,7 +42,6 @@ class SubscriptionLoop
     private final SubscriptionFilter subscriptionFilter;
     private final Duration streamingTimeout;
     private final Duration resourceSubscriptionCachePeriod;
-    private final UUID subscriptionId;
 
     private Map<Object, Optional<SubscriptionSnapshot>> snapshots = Map.of();
 
@@ -66,8 +62,6 @@ class SubscriptionLoop
         this.streamingTimeout = requireNonNull(streamingTimeout, "streamingTimeout is null");
         this.resourceSubscriptionCachePeriod = requireNonNull(resourceSubscriptionCachePeriod, "resourceSubscriptionCachePeriod is null");
 
-        subscriptionId = UUID.randomUUID();
-
         snapshots = buildSnapshots();
     }
 
@@ -87,8 +81,31 @@ class SubscriptionLoop
         }
     }
 
+    /**
+     * The answer to the listen request when the stream ends on the server's side: the spec's graceful closure,
+     * a complete result carrying the subscription id.
+     */
+    public record Completion(Optional<Map<String, Object>> meta)
+            implements Meta<Completion>
+    {
+        public Completion
+        {
+            meta = normalize(meta);
+        }
+
+        @Override
+        public Completion withMeta(Map<String, Object> meta)
+        {
+            return new Completion(Optional.of(meta));
+        }
+    }
+
+    /**
+     * Streams the acknowledgment, then any changes, until the streaming timeout, and returns the complete result
+     * that answers the listen request.
+     */
     @SuppressWarnings("BusyWait")
-    void run()
+    Completion run()
     {
         Stopwatch timeoutStopwatch = Stopwatch.createStarted();
 
@@ -108,8 +125,7 @@ class SubscriptionLoop
             checkForChanges();
         }
 
-        CancelledNotification cancelledNotification = withSubscriptionId(CancelledNotification.class, new CancelledNotification(requestId, Optional.empty(), Optional.empty()));
-        requestContext.sendMessage(NOTIFICATION_CANCELLED, Optional.of(cancelledNotification));
+        return withSubscriptionId(Completion.class, new Completion(Optional.empty()));
     }
 
     @VisibleForTesting
@@ -167,7 +183,8 @@ class SubscriptionLoop
 
     private <T extends Meta<?>> T withSubscriptionId(Class<T> clazz, T instance)
     {
-        Map<String, Object> meta = ImmutableMap.of(Constants.METADATA_SUBSCRIPTION_ID, subscriptionId.toString());
+        // the spec's subscription id is the JSON-RPC id of the subscriptions/listen request
+        Map<String, Object> meta = ImmutableMap.of(Constants.METADATA_SUBSCRIPTION_ID, requestId);
         return clazz.cast(instance.withMeta(meta));
     }
 
